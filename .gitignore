@@ -1,4 +1,5 @@
 venv/
+.venv/
 __pycache__/
 *.pyc
 *.egg-info/
@@ -9,3 +10,13 @@ dist/
 .env
 auth.json
 uuid.txt
+
+# miot-x runtime cache (token, device cache, HomeKit state — outside .venv)
+.miot-cache/
+miot-cache/
+
+# Docker build artifacts (compose 挂载点不在项目内新建目录，所以这里只是安全网)
+.miot-data/
+docker-image-*.tar
+Dockerfile.alpine
+build/

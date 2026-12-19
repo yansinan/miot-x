@@ -21,8 +21,15 @@ from .accessory import MiotAccessory, get_mapping
 
 _LOGGER = logging.getLogger(__name__)
 
-# 配对数据持久化路径
-_PERSIST_PATH = Path(os.path.expanduser("~/.miot-x/homekit.state"))
+# 配对数据持久化路径 — 优先走 MIOT_CACHE_DIR（项目本地），fallback 到 ~/.miot-x（向后兼容）
+def _default_persist_path() -> Path:
+    env_dir = os.getenv("MIOT_CACHE_DIR")
+    if env_dir:
+        return Path(env_dir) / "homekit.state"
+    return Path(os.path.expanduser("~/.miot-x/homekit.state"))
+
+
+_PERSIST_PATH = _default_persist_path()
 
 # HomeKit 桥接名称
 _BRIDGE_NAME = "miot-x Bridge"

@@ -1,0 +1,66 @@
+# miot-x — 最小化 docker compose
+# ────────────────────────────────────────────────────────────────
+# Usage:
+#   sudo docker compose up -d --build     # 首次构建并启动
+#   sudo docker compose logs -f           # 看日志
+#   sudo docker compose down              # 停止
+#
+# 设计原则：
+#   - 所有运行时状态挂载到 ./.miot-cache（项目内），不外溢
+#   - 复用现有 .miot-cache/auth.json（如已登录，避免重新扫码）
+#   - 接 nginxNet，让 nginx 反代通过容器名 `miot` 直接访问 8300
+#   - 以宿主机 uid 1000 运行（与 PSMath / wechat-route 习惯一致）
+#   - 最小权限：cap_drop ALL，只加 NET_BIND_SERVICE（OAuth :443 回调用）
+#   - 不映射到宿主机端口——nginxNet 内可直接 miot:8300 访问
+#     如需从宿主机直连调试，取消下面 ports 那行注释
+
+services:
+  miot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: miot-x:local
+    container_name: miot
+    restart: on-failure:10
+    user: "1000:1000"
+    networks:
+      - nginxNet
+    ports:
+      - "8300:8300"     # miot-x HTTP MCP (helix:8300)
+      - "51828:51828"   # HomeKit HAP protocol (mDNS unicast fallback + iOS 配对)
+    volumes:
+      # 运行时状态（auth.json / uuid.txt / homekit.state / miot_specs/）
+      # 复用项目内现有的 .miot-cache 目录 → 容器化前后 token 无缝衔接
+      - ./.miot-cache:/data/.miot-cache
+      # 浏览器 OAuth 回调时如果需要写证书（实际在容器内生成临时文件，不需要持久化）
+      # 源码只读挂载（容器内 import 路径用 site-packages 的版本，所以这行其实是冗余的，
+      # 留着方便进容器手动改源码 hot-reload——保守起见默认关掉）
+      # - ./src/miot_x:/usr/local/lib/python3.11/site-packages/miot_x:ro
+    environment:
+      # cache 目录（与 volumes 对应）
+      - MIOT_CACHE_DIR=/data/.miot-cache
+      - HOME=/data
+      - TZ=Asia/Shanghai
+      - PYTHONUNBUFFERED=1
+      # 默认启动参数；如需 --homekit / --xiaozhi 改这里或 docker compose run -e ...
+      - MIOT_ARGS=serve --http-port 8300 --http-host 0.0.0.0 --homekit
+    cap_drop:
+      - ALL
+    # 注意：NET_BIND_SERVICE 不需要 cap_add，因为 Dockerfile 里
+    # 已 setcap 'cap_net_bind_service=+ep' 给 python3.11 二进制。
+    # 非 root miot 用户因此可以绑定 OAuth 回调 :443。
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8300/api/status', timeout=5).read()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  nginxNet:
+    external: true
