@@ -33,9 +33,10 @@ services:
       # 复用项目内现有的 .miot-cache 目录 → 容器化前后 token 无缝衔接
       - ./.miot-cache:/data/.miot-cache
       # 浏览器 OAuth 回调时如果需要写证书（实际在容器内生成临时文件，不需要持久化）
-      # 源码只读挂载（容器内 import 路径用 site-packages 的版本，所以这行其实是冗余的，
-      # 留着方便进容器手动改源码 hot-reload——保守起见默认关掉）
-      # - ./src/miot_x:/usr/local/lib/python3.11/site-packages/miot_x:ro
+      # 源码只读挂载：镜像只提供依赖，代码走宿主机挂载 →
+      # 更新代码只需 git pull && docker compose restart，无需重建镜像
+      - ./src/miot:/usr/local/lib/python3.11/site-packages/miot:ro
+      - ./src/miot_x:/usr/local/lib/python3.11/site-packages/miot_x:ro
     environment:
       # cache 目录（与 volumes 对应）
       - MIOT_CACHE_DIR=/data/.miot-cache
@@ -46,9 +47,8 @@ services:
       - MIOT_ARGS=serve --http-port 8300 --http-host 0.0.0.0 --homekit
     cap_drop:
       - ALL
-    # 注意：NET_BIND_SERVICE 不需要 cap_add，因为 Dockerfile 里
-    # 已 setcap 'cap_net_bind_service=+ep' 给 python3.11 二进制。
-    # 非 root miot 用户因此可以绑定 OAuth 回调 :443。
+    # 注意：8300 / 51828 都是非特权端口，不需要 NET_BIND_SERVICE；
+    # Dockerfile 已移除 setcap（非 root + cap_drop ALL 下 file capability 会 exec 126）
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8300/api/status', timeout=5).read()"]
       interval: 30s
