@@ -21,11 +21,11 @@ BCM2835 ARM11，连 Debian armhf（要求 armv7）都跑不了，`python:3.11-sl
 
 现役容器实测：92MiB RSS、8 PID、0.5% CPU。512MB 板子紧但够；推荐 arm64 板（BPI-M4 Zero H618 / Pi Zero 2 W 装 64-bit 系统）。
 
-## 实测：BPI-M2-Zero（H2+ armv7 452MB，Armbian trixie）docker compose 跑通（2026-12-19）
+## 实测：BPI-M2-Zero（H2+ armv7 452MB，Armbian trixie）docker compose 跑通
 
-板子 `bpi0` 192.168.1.77，经 x1tablet 跳板 `ssh root@192.168.1.77`（x1tablet 已配公钥）。
+板子 `bpi0.local` = 192.168.1.77（Banana Pi BPI-M2-Zero）。登录：helix → x1tablet 跳板 `ssh dr@x1tablet 'ssh root@192.168.1.77 ...'`（x1tablet 上已配 root 公钥；`fa` 用户密码登录不通）。
 
-真跑成功的改动（都只改板子上的 Dockerfile，helix 仓库未动）：
+所需改动（**已合并进仓库 Dockerfile**，多架构通用，板子上不用再手改）：
 
 1. `FROM python:3.11-slim` → `python:3.11-slim-bookworm`（`python:3.11-slim` 已切 Debian 13 trixie，`libssl3`/`libpng16-16` 改名 `*t64` 导致 apt 失败）
 2. `COPY --from=ghcr.io/astral-sh/uv:0.11.16` → `RUN pip install --no-cache-dir uv==0.11.16`（ghcr uv 镜像只有 amd64/arm64，没有 armv7；PyPI 有 armv7 轮子）
@@ -36,4 +36,18 @@ BCM2835 ARM11，连 Debian armhf（要求 armv7）都跑不了，`python:3.11-sl
 
 结果：`miot-x:local` 292MB，容器 healthy；`/api/status` 返回 `connected:true, device_count:99`；复制 helix 的 `.miot-cache`（auth.json/homekit.state）后**无需重新扫码**；HomeKit 桥 29 配件起来（电视独立配件未测）；内存 61MiB、启动约 1 分钟、CPU 13%；摄像头按预期报 `library not found .../libs/linux/arm/libmiot_camera_lite.so` 但不致命（non-fatal warning）。
 
-Alpine 版在 armv7 **不可行**：`cryptography`、`rpds-py`、`watchfiles` 无 musl armv7 轮子需 Rust 编译，而 Alpine armv7 仓库里没有 rust 包。
+## SDK v2（Miloco 2.0）在 armv7 上的摄像头回归 + 修复（2026-12-19）
+
+- 上游 SDK v2 把摄像头客户端初始化放进 `MIoTClient._init_locked`，且不再吞异常：armv7 缺 `libs/linux/arm/libmiot_camera_lite.so` → `FileNotFoundError` 直接让整个 MIoT 连接失败（offline、device_count=0、HomeKit 跳过）。旧版只是 non-fatal warning。
+- 修复（`src/miot/client.py`）：`MIoTCamera(...)` 与 `init_async()` 包 `try/except (FileNotFoundError, OSError)`，失败时 `self._camera_client = None` 并 warning；`update_access_token_async` 两处与 `get_cameras_async` 的 `camera_map` 访问加 `if self._camera_client` 保护。
+- 新依赖 `paho-mqtt==2.2.0`（MIPS LAN 实时回调）。BPI0 网络极慢时可在宿主机下载纯 py wheel 做离线派生镜像：`FROM miot-x:local; USER root; COPY *.whl /tmp/; RUN pip install --no-index --no-deps /tmp/*.whl; USER miot`（注意基础镜像默认 USER miot，pip 会因 /data 不可写失败）。
+- 新代码 LAN 探测调用系统 `ping`，slim 镜像无 `iputils-ping` → 日志刷 `[Errno 2] No such file or directory: 'ping'`（非致命）；Dockerfile runtime 已加 `iputils-ping`（需下次重建生效）。
+
+## 代码更新方式：源码 bind mount（无需重建镜像）
+
+`docker-compose.yml` 把 `./src/miot`、`./src/miot_x` 只读挂载到容器 site-packages 同名目录，镜像只提供依赖。
+更新流程：`git pull && docker compose restart`。只有依赖（uv.lock）变化时才需要重建镜像。
+
+Alpine 版在 armv7 不可行：`cryptography`、`rpds-py`、`watchfiles` 无 musl armv7 轮子需 Rust 编译，而 Alpine armv7 仓库里没有 rust 包。
+
+后续注意：板上清过 docker build cache 后，升级新版代码要整轮重编（apt 下载 + 编译在 WiFi 下约 40 分钟）；`compose.yml` 里 `restart: on-failure` 不会在板子重启后自动拉起容器。

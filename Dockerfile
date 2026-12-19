@@ -78,6 +78,7 @@ RUN apt-get update \
         libssl3 \
         ca-certificates \
         tini \
+        iputils-ping \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home --shell /bin/bash miot
 

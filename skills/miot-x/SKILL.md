@@ -174,6 +174,12 @@ __main__.py      # 入口：参数解析 → serve/login/test/homes/CLI
 
 > `sudo` 运行时 `config.py:_get_default_cache_dir()` 自动用 `SUDO_USER` 的 home 目录，避免写到 `/root/.miot-x`。最近 commit `fb6beb5` 修复了这点。
 
+## 仓库与远端
+
+- `origin` = `yansinan/miot-x`（fork，有写权限，往这里推）；`upstream` = `pkgplus/miot-x`（上游，yansinan 无写权限，直接推会 403）。
+- 上游有新提交时：`git fetch origin && git rebase origin/main` → `uv lock` 重生成锁文件（`uv.lock` 已提交且 Dockerfile 要 COPY 它；上游改依赖后旧锁会让 `uv lock --check` 失败）→ `git add uv.lock && git commit --amend --no-edit` → `git push`。
+- `Dockerfile` 现为多架构通用版（amd64/arm64/armv7），不要为某块板子单独改；板子上直接同步仓库构建即可。
+
 ## 安装与自包含部署（用户硬约束：不要外溢）
 
 **用户原则**：把 miot-x 装到项目目录内、状态也锁在项目目录内是硬要求。**不要用 shell 旁路**（`unset` 环境变量、symlink、临时包装脚本）绕过 — 那是把问题藏起来，下次还会撞。需要外溢时**改 miot-x 源码**让它支持自定义路径。
@@ -182,12 +188,12 @@ __main__.py      # 入口：参数解析 → serve/login/test/homes/CLI
 
 > 📄 `references/install-and-self-containment.md`
 > 📄 `references/docker-build-pitfalls.md` — miot-x 专属容器配方（HomeKit 容器跑通、nginxNet compose、pyqrcode 依赖、验证命令）。**通用 Docker build 坑**（uv sync/venv/prefix、setcap+非 root exit 126、`.dist-info`、镜像大小）统一在 `helix-dev-deploy` / `references/docker-build-pitfalls.md`
-> 📄 `references/arm-portability.md` — ARM 板可行性：aarch64 全部有轮子可直接 rebuild；armv7 缺 cffi/pillow/psutil/pyyaml 轮子需源码编译且**摄像头不可用**（`libs/linux/` 只有 x86_64 和 arm64 的 `.so`）；原版 Pi Zero 是 armv6 跑不了。
+> 📄 `references/arm-portability.md` — ARM 板可行性：aarch64 全部有轮子可直接 rebuild；armv7 缺 cffi/pillow/psutil/pyyaml 轮子需源码编译且**摄像头不可用**（`libs/linux/` 只有 x86_64 和 arm64 的 `.so`）；原版 Pi Zero 是 armv6 跑不了；BPI-M2-Zero 实测跑通（6 处 Dockerfile 适配，无摄像头）。
 
 ## 关键约束速览**（详细避坑走 `helix-dev-deploy` skill）：
 
 1. **`MIOT_CACHE_DIR` 覆盖 4/5 文件** — `auth.json` / `uuid.txt` / `homekit.state` / `devices.json` 都受控；**唯一例外**是 `miir.tv` 独立 TV 配件状态（`bridge.py:_add_standalone_tv()` 写 `Path(persist_path).parent`，不读 env）。普通家庭可放心开 `--homekit`。
-2. **OAuth :443 降级** — 普通用户绑不了特权端口，自动降级到手动粘贴模式（不影响功能）。容器内可用 Dockerfile `setcap cap_net_bind_service=+ep /usr/local/bin/python3.11` 解决，详见 `helix-dev-deploy` §2。
+2. **OAuth :443 降级** — 普通用户绑不了特权端口，自动降级到手动粘贴模式（不影响功能）。容器里 `setcap` 对非 root 进程无效（exit 126），要 :443 只能 root 跑；token 永久有效时直接跳过。
 3. **systemd 模板里 `User=pi5` / `WorkingDirectory=/home/pi5/src/miot-skill` 是写死的** — 部署前必改。
 4. **Docker 容器内 `setcap` + 非 root exec 不会生效**（exit 126 "Operation not permitted"）— non-root 进程拿不到 file capability。**但非 root 可以 bind >1024 端口**（:8300 不需要 cap）。OAuth :443 回调 token 已永久有效时，**不需要 setcap**。如果非要 :443，要么 `USER root`，要么 `CMD` 用 `setpriv --bounding-set +net_bind_service -- python ...`。**Alpine BusyBox 的 setpriv 不能用**（不支持 `--reuid`/`--bounding-set`）。详见 `helix-dev-deploy` / `references/docker-build-pitfalls.md` 坑 7-10。
 5. **uv `VIRTUAL_ENV` 污染陷阱**：helix shell 里 `VIRTUAL_ENV` 常指向 hermes venv，**裸 `uv pip install`（不给 `--python`）会装进 hermes venv**。永远显式给目标：`uv pip install --python $PWD/.venv/bin/python ...`（`--python` 会完全忽略 `VIRTUAL_ENV`，实测）。`uv sync`/`uv run` 在项目内只用项目 `.venv`，只警告不污染。完整行为表见 `helix-dev-deploy` §1；`uv sync` 不支持 `--prefix`、Alpine musl 镜像不能用 `uv venv`（路径硬编码 host glibc）— 见 `helix-dev-deploy` / `references/docker-build-pitfalls.md` 坑 1-2。

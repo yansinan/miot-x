@@ -286,14 +286,20 @@ class MIoTClient:
                 await self._lan_client.register_status_changed_async(
                     key="miot_client", handler=self.__on_lan_device_status_changed
                 )
-                self._camera_client = MIoTCamera(
-                    cloud_server=self._cloud_server,
-                    access_token=self._oauth_info.access_token
-                    if self._oauth_info
-                    else "",
-                    loop=self._main_loop,
-                )
-                await self._camera_client.init_async()
+                try:
+                    self._camera_client = MIoTCamera(
+                        cloud_server=self._cloud_server,
+                        access_token=self._oauth_info.access_token
+                        if self._oauth_info
+                        else "",
+                        loop=self._main_loop,
+                    )
+                    await self._camera_client.init_async()
+                except (FileNotFoundError, OSError) as exc:
+                    # 无原生摄像头库的平台（如 armv7，仓库只有 x86_64/arm64 .so）
+                    # 跳过摄像头功能，其余设备控制不受影响
+                    _LOGGER.warning("摄像头库不可用，已禁用摄像头功能: %s", exc)
+                    self._camera_client = None  # type: ignore
 
                 # mips_cloud requires a valid access_token; skip cleanly if
                 # we have not been through OAuth yet. The caller will retry
@@ -460,9 +466,10 @@ class MIoTClient:
             raise ValueError("state is invalid")
         self._oauth_info = await self._oauth_client.get_access_token_async(code=code)
         self._http_client.update_http_header(access_token=self._oauth_info.access_token)
-        await self._camera_client.update_access_token_async(
-            access_token=self._oauth_info.access_token
-        )
+        if self._camera_client:
+            await self._camera_client.update_access_token_async(
+                access_token=self._oauth_info.access_token
+            )
         await self.get_user_info_async()
         # First-time OAuth: build the mips_cloud client now that we have a
         # token and the user uid (loaded by get_user_info_async above). A
@@ -488,9 +495,10 @@ class MIoTClient:
             self._oauth_info = oauth_info
             await self.get_user_info_async()
         self._http_client.update_http_header(access_token=self._oauth_info.access_token)
-        await self._camera_client.update_access_token_async(
-            access_token=self._oauth_info.access_token
-        )
+        if self._camera_client:
+            await self._camera_client.update_access_token_async(
+                access_token=self._oauth_info.access_token
+            )
         if self._mips_cloud is not None:
             await self._mips_cloud.update_access_token(self._oauth_info.access_token)
         else:
@@ -645,7 +653,7 @@ class MIoTClient:
         self._cameras_buffer = cameras
         for did, camera_info in self._cameras_buffer.items():
             # Camera connect status
-            if did in self._camera_client.camera_map:
+            if self._camera_client and did in self._camera_client.camera_map:
                 camera_info.camera_status = (
                     await self._camera_client.get_camera_status_async(did)
                 )
