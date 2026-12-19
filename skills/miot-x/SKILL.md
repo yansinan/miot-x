@@ -188,7 +188,7 @@ __main__.py      # 入口：参数解析 → serve/login/test/homes/CLI
 
 > 📄 `references/install-and-self-containment.md`
 > 📄 `references/docker-build-pitfalls.md` — miot-x 专属容器配方（HomeKit 容器跑通、nginxNet compose、pyqrcode 依赖、验证命令）。**通用 Docker build 坑**（uv sync/venv/prefix、setcap+非 root exit 126、`.dist-info`、镜像大小）统一在 `helix-dev-deploy` / `references/docker-build-pitfalls.md`
-> 📄 `references/arm-portability.md` — ARM 板可行性：aarch64 全部有轮子可直接 rebuild；armv7 缺 cffi/pillow/psutil/pyyaml 轮子需源码编译且**摄像头不可用**（`libs/linux/` 只有 x86_64 和 arm64 的 `.so`）；原版 Pi Zero 是 armv6 跑不了；BPI-M2-Zero 实测跑通（6 处 Dockerfile 适配，无摄像头）。
+> 📄 `references/arm-portability.md` — ARM 板可行性：aarch64 全部有轮子可直接 rebuild；armv7 缺 cffi/pillow/psutil/pyyaml 轮子需源码编译且**摄像头不可用**（`libs/linux/` 只有 x86_64 和 arm64 的 `.so`）；原版 Pi Zero 是 armv6 跑不了；BPI-M2-Zero 实测跑通（6 处 Dockerfile 适配，无摄像头）。**SDK v2 起摄像头库缺失会升级为致命错误（整个 MIoT 连接失败、device_count=0），需在 `src/miot/client.py` 用 try/except 降级（写法见该文件）**；compose 已把 `./src/miot`/`./src/miot_x` bind mount 到 site-packages，代码更新只需 `git pull && docker compose restart`，只有依赖变化（uv.lock）才重建镜像。
 
 ## 关键约束速览**（详细避坑走 `helix-dev-deploy` skill）：
 

@@ -47,6 +47,10 @@ services:
       - MIOT_ARGS=serve --http-port 8300 --http-host 0.0.0.0 --homekit
     cap_drop:
       - ALL
+    # 非特权 ICMP（ping）：iputils-ping 的 file cap 在 cap_drop ALL 下会 exec 126，
+    # 镜像里已 setcap -r 去掉，改用内核 ping_group_range 放行非特权 ping
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
     # 注意：8300 / 51828 都是非特权端口，不需要 NET_BIND_SERVICE；
     # Dockerfile 已移除 setcap（非 root + cap_drop ALL 下 file capability 会 exec 126）
     healthcheck:

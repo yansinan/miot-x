@@ -41,7 +41,8 @@ BCM2835 ARM11，连 Debian armhf（要求 armv7）都跑不了，`python:3.11-sl
 - 上游 SDK v2 把摄像头客户端初始化放进 `MIoTClient._init_locked`，且不再吞异常：armv7 缺 `libs/linux/arm/libmiot_camera_lite.so` → `FileNotFoundError` 直接让整个 MIoT 连接失败（offline、device_count=0、HomeKit 跳过）。旧版只是 non-fatal warning。
 - 修复（`src/miot/client.py`）：`MIoTCamera(...)` 与 `init_async()` 包 `try/except (FileNotFoundError, OSError)`，失败时 `self._camera_client = None` 并 warning；`update_access_token_async` 两处与 `get_cameras_async` 的 `camera_map` 访问加 `if self._camera_client` 保护。
 - 新依赖 `paho-mqtt==2.2.0`（MIPS LAN 实时回调）。BPI0 网络极慢时可在宿主机下载纯 py wheel 做离线派生镜像：`FROM miot-x:local; USER root; COPY *.whl /tmp/; RUN pip install --no-index --no-deps /tmp/*.whl; USER miot`（注意基础镜像默认 USER miot，pip 会因 /data 不可写失败）。
-- 新代码 LAN 探测调用系统 `ping`，slim 镜像无 `iputils-ping` → 日志刷 `[Errno 2] No such file or directory: 'ping'`（非致命）；Dockerfile runtime 已加 `iputils-ping`（需下次重建生效）。
+- 新代码 LAN 探测调用系统 `ping`，slim 镜像无 `iputils-ping` → 日志刷 `[Errno 2] No such file or directory: 'ping'`（非致命）。完整修复：runtime 装 `iputils-ping` + `libcap2-bin`，构建期 `setcap -r /usr/bin/ping` 去掉 file cap（cap_drop ALL 下 exec 126），compose 加 `sysctls: net.ipv4.ping_group_range: "0 2147483647"` 放行非特权 ICMP（不用加 NET_RAW）。
+- 国内网络构建：Dockerfile 支持 `--build-arg APT_MIRROR=mirrors.tuna.tsinghua.edu.cn PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple UV_DEFAULT_INDEX=...`（deb.debian.org / pypi.org 在部分网络超时；清华源可达 ~3MB/s，完整重建约 10 分钟）。
 
 ## 代码更新方式：源码 bind mount（无需重建镜像）
 

@@ -21,8 +21,16 @@
 # ════════════════════════════════════════════════════════════════
 FROM python:3.11-slim-bookworm AS builder
 
+# 可选镜像源（国内网络构建时传 --build-arg，例如清华 TUNA）
+ARG APT_MIRROR=deb.debian.org
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG UV_DEFAULT_INDEX=https://pypi.org/simple
+
 # uv：走 PyPI 轮子（支持 armv7；ghcr.io/astral-sh/uv 镜像只有 amd64/arm64）
-RUN pip install --no-cache-dir uv==0.11.16
+RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
+        [ -f "$f" ] && sed -i "s|deb.debian.org|${APT_MIRROR}|g" "$f"; \
+    done \
+    && pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" uv==0.11.16
 
 WORKDIR /build
 
@@ -58,7 +66,7 @@ RUN apt-get update \
 RUN uv venv /install --python python3.11
 COPY pyproject.toml uv.lock ./
 RUN uv export --no-hashes --no-dev --no-emit-project --format requirements-txt -o /tmp/requirements.txt
-RUN UV_CONCURRENT_BUILDS=1 uv pip install --python /install/bin/python --prefix /install --no-cache -r /tmp/requirements.txt
+RUN UV_CONCURRENT_BUILDS=1 UV_DEFAULT_INDEX="${UV_DEFAULT_INDEX}" uv pip install --python /install/bin/python --prefix /install --no-cache -r /tmp/requirements.txt
 
 # 装项目本体（非 editable，用镜像自带 glibc python3.11）
 COPY src ./src
@@ -68,8 +76,13 @@ RUN uv pip install --python /usr/local/bin/python3.11 --prefix /install --no-cac
 # ════════════════════════════════════════════════════════════════
 FROM python:3.11-slim-bookworm AS runtime
 
+ARG APT_MIRROR=deb.debian.org
+
 # runtime 只装 .so（不要 -dev 头文件）；PyAV 轮子自带 av.libs，libav*/libxml2/libxslt 不需要
-RUN apt-get update \
+RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
+        [ -f "$f" ] && sed -i "s|deb.debian.org|${APT_MIRROR}|g" "$f"; \
+    done \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
         libjpeg62-turbo \
         libpng16-16 \
@@ -79,7 +92,9 @@ RUN apt-get update \
         ca-certificates \
         tini \
         iputils-ping \
+        libcap2-bin \
     && rm -rf /var/lib/apt/lists/* \
+    && setcap -r /usr/bin/ping \
     && useradd --uid 1000 --create-home --shell /bin/bash miot
 
 # 把 builder 的 site-packages 拷过来（只拷 lib/python3.11/site-packages，
